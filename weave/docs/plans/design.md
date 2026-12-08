@@ -158,3 +158,9 @@ Discovery:
 - `weave rebuild daily`
 
 The CLI uses click because the tool now has multiple operational modes instead of one daemon-only entry point.
+
+## MacWhisper source
+
+`weave.macwhisper` reads the live MacWhisper SQLite database read-only in one transaction (including its WAL). Meetings use the newest completed linked session; independent sessions use their own ID. The importer ignores deleted, transient, and in-progress records, reads ordered speaker-labelled segments, and publishes complete Markdown files atomically without replacing existing names. Stable frontmatter IDs and same-day transcript matches prevent repeated imports; review candidates are counted without logging transcript text. Only recent dates are considered by default.
+
+The service runs the importer in its maintenance loop, and the one-shot command can use a supplied database for testing. The existing daily-note writer refreshes affected days and picks up saved summaries. Its summary gate treats MacWhisper as a separate source so background refreshes do not send raw transcripts to the summary model without explicit opt-in.

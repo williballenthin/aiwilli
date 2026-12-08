@@ -86,3 +86,9 @@ uv --directory weave run ruff check
 uv --directory weave run mypy src tests
 uv --directory weave run pytest
 ```
+
+MacWhisper (macOS):
+- Weave automatically checks the local MacWhisper database during `sync` and every 30 minutes while `monitor` is running; no separate LaunchAgent is required.
+- Meetings use their recording start and go in `meeting notes/`; standalone Transcriptions use the MacWhisper session creation time and go in `transcriptions/`. Both use timestamp-based filenames and link from the managed daily note.
+- Use `weave import macwhisper --dry-run` to see counts first, or pass an explicit `--since YYYY-MM-DD` to backfill. The default covers today and yesterday. It skips existing notes and suspected duplicates without overwriting.
+- Weave reuses summaries already saved by MacWhisper. Set `WEAVE_MACWHISPER_SUMMARIZE=1` to also send unsummarized imports to the configured Weave summary model; this is off by default.

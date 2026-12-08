@@ -196,3 +196,9 @@ The human-owned personal daily note path is controlled by `.obsidian/daily-notes
 9. Future extension contract
 
 New email workflows should be added as new handler keys plus new hardcoded routes.
+
+## MacWhisper
+
+On macOS, `monitor` imports finished MacWhisper sessions at startup and every 30 minutes. `sync` checks once and `weave import macwhisper [<vault_root>] [--since YYYY-MM-DD] [--dry-run]` runs without email or calendar credentials. A missing installation is a no-op. Imports default to today and yesterday in Europe/London, overridable with `WEAVE_MACWHISPER_SINCE` and `WEAVE_MACWHISPER_TIMEZONE`; `WEAVE_MACWHISPER_SOURCE_TIMEZONE` overrides the UTC interpretation for naive database timestamps.
+
+Meeting recording start or standalone session creation time determines the daily folder and filename (with a stable ID suffix). Meetings appear under Meetings; standalone transcriptions appear under Capture. Weave does not overwrite existing notes or import suspected duplicates. The daily index uses summaries already saved by MacWhisper; generating a new summary with the configured Weave model requires `WEAVE_MACWHISPER_SUMMARIZE=1`.

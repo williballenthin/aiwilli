@@ -62,6 +62,7 @@ from weave.github_activity import (
     render_compact_activity_section,
 )
 from weave.layout import VaultLayout
+from weave.macwhisper import MACWHISPER_INTERVAL, MACWHISPER_SOURCE, import_macwhisper
 from weave.vault_index import (
     collect_day_entries as collect_vault_day_entries,
 )
@@ -2660,6 +2661,10 @@ class DailyNoteWriter:
                     updated_count += 1
             return updated_count
 
+    def sync_day(self, day: dt_mod.date) -> bool:
+        with self._lock:
+            return self._refresh_day(day)[1]
+
     def sync_daily_note(self, daily_path: Path) -> bool:
         with self._lock:
             day = self._parse_day_from_path(daily_path)
@@ -3152,12 +3157,18 @@ class DailyNoteWriter:
             content = note_path.read_text()
         except OSError:
             return ""
-        existing_summary = get_note_summary(content)
+        fields = get_front_matter_fields(content)
+        existing_summary = fields.get("summary", "")
         if existing_summary:
             if existing_summary == self.SUMMARY_UNAVAILABLE:
                 return ""
             return existing_summary
         if self.summarizer is None:
+            return ""
+        if (
+            fields.get("source") == MACWHISPER_SOURCE
+            and os.environ.get("WEAVE_MACWHISPER_SUMMARIZE") != "1"
+        ):
             return ""
         failed_at = self._summary_failures.get(note_path)
         now = datetime.now(tz=UTC)
@@ -3332,6 +3343,30 @@ class WeaveService:
             logger.warning("drive activity sync failed: %s", exc)
             return 0
 
+    def run_macwhisper_sync(self) -> int:
+        try:
+            cutoff = os.environ.get("WEAVE_MACWHISPER_SINCE")
+            report = import_macwhisper(
+                VaultLayout(self.config.vault_root),
+                since=dt_mod.date.fromisoformat(cutoff) if cutoff else None,
+                timezone_name=os.environ.get("WEAVE_MACWHISPER_TIMEZONE", "Europe/London"),
+                source_timezone=os.environ.get("WEAVE_MACWHISPER_SOURCE_TIMEZONE", "UTC"),
+            )
+            for day in sorted(report.days):
+                self.daily_note_writer.sync_day(day)
+        except Exception as exc:
+            logger.warning("MacWhisper sync failed (%s)", type(exc).__name__)
+            return 0
+        if report.imported or report.review:
+            logger.info("MacWhisper: imported %d, skipped %d for duplicate review",
+                        report.imported, report.review)
+        return report.imported
+
+    def run_macwhisper_loop(self) -> None:
+        while not self._shutdown.is_set():
+            self.run_macwhisper_sync()
+            self._shutdown.wait(timeout=MACWHISPER_INTERVAL)
+
     def run_daily_note_sync(self, sync_date: dt_mod.date | None = None) -> int:
         current_date = sync_date or dt_mod.date.today()
         if self._last_daily_note_sync_on == current_date:
@@ -3409,6 +3444,7 @@ class WeaveService:
         github_count = self.run_github_activity_sync()
         vault_count = self.run_vault_activity_sync()
         drive_count = self.run_drive_activity_sync()
+        macwhisper_count = self.run_macwhisper_sync()
         self.run_daily_note_sync()
         return (
             email_count
@@ -3417,6 +3453,7 @@ class WeaveService:
             + github_count
             + vault_count
             + drive_count
+            + macwhisper_count
         )
 
     def get_processed_count(self, client: IMAPClient) -> int:
@@ -3497,6 +3534,11 @@ class WeaveService:
         )
         drive_thread.start()
         logger.info("started drive activity maintenance thread")
+        threading.Thread(
+            target=self.run_macwhisper_loop,
+            daemon=True,
+            name="macwhisper-maintenance",
+        ).start()
         daily_note_thread = threading.Thread(
             target=self.run_daily_note_sync_loop,
             daemon=True,

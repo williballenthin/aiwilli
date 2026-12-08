@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +30,7 @@ from weave.app import (
     setup_logging,
 )
 from weave.layout import VaultLayout
+from weave.macwhisper import import_macwhisper
 
 
 def add_runtime_options(func: Callable[..., Any]) -> Callable[..., Any]:
@@ -214,6 +217,46 @@ def import_calendar(
             entry_type=entry_type,
         )
     click.echo(f"imported {len(results)} calendar item(s)")
+
+
+@import_group.command(name="macwhisper")
+@click.argument("vault_root", type=click.Path(path_type=Path), required=False)
+@click.option("--since", type=click.DateTime(formats=["%Y-%m-%d"]),
+              envvar="WEAVE_MACWHISPER_SINCE", help="Inclusive local date (YYYY-MM-DD).")
+@click.option("--db", type=click.Path(path_type=Path), default=None)
+@click.option("--dry-run", is_flag=True, help="Report counts without writing to the vault.")
+def import_macwhisper_command(
+    vault_root: Path | None,
+    since: datetime | None,
+    db: Path | None,
+    dry_run: bool,
+) -> None:
+    root = resolve_existing_vault_root(vault_root)
+    try:
+        report = import_macwhisper(
+            VaultLayout(root),
+            since=since.date() if since else None,
+            db=db,
+            timezone_name=os.environ.get("WEAVE_MACWHISPER_TIMEZONE", "Europe/London"),
+            source_timezone=os.environ.get("WEAVE_MACWHISPER_SOURCE_TIMEZONE", "UTC"),
+            dry_run=dry_run,
+        )
+        if not dry_run and report.days:
+            writer = DailyNoteWriter(
+                vault_root=root,
+                summarizer=LlmNoteSummarizer(prompt=SUMMARY_PROMPT)
+                if os.environ.get("WEAVE_MACWHISPER_SUMMARIZE") == "1" else None,
+            )
+            for day in sorted(report.days):
+                writer.sync_day(day)
+    except (OSError, ValueError, KeyError, sqlite3.Error) as exc:
+        raise click.ClickException(f"MacWhisper import failed: {exc}") from exc
+    if not report.available:
+        click.echo("MacWhisper database not found; nothing to import.")
+        return
+    action = "would import" if dry_run else "imported"
+    click.echo(f"{action} {report.imported}; already imported {report.existing}; "
+               f"skipped for duplicate review {report.review}")
 
 
 @import_group.command(name="agent-sessions")
